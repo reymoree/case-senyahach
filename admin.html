@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CaseDemo — Админ</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .admin-wrap { max-width: 1100px; margin: 0 auto; padding: 24px 16px 60px; }
+    .admin-login {
+      max-width: 360px; margin: 80px auto; background: var(--bg2);
+      border: 1px solid var(--border); border-radius: 12px; padding: 28px;
+    }
+    .admin-login h1 { font-size: 1.3rem; margin-bottom: 8px; }
+    .admin-login p { color: var(--muted); font-size: 0.85rem; margin-bottom: 16px; }
+    .admin-login input {
+      width: 100%; padding: 10px 12px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg3); color: #fff; margin-bottom: 12px;
+    }
+    .admin-top {
+      display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+      justify-content: space-between; margin-bottom: 20px;
+    }
+    .admin-tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .admin-tab {
+      padding: 8px 14px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg2); color: var(--muted); cursor: pointer; font-size: 0.9rem;
+    }
+    .admin-tab.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .admin-stats {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px; margin-bottom: 20px;
+    }
+    .stat-card {
+      background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .stat-card .n { font-size: 1.5rem; font-weight: 700; }
+    .stat-card .l { color: var(--muted); font-size: 0.8rem; }
+    .user-card {
+      background: var(--bg2); border: 1px solid var(--border); border-radius: 12px;
+      margin-bottom: 12px; overflow: hidden;
+    }
+    .user-card-head {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      justify-content: space-between; padding: 12px 16px; cursor: pointer;
+    }
+    .user-card-head:hover { background: var(--bg3); }
+    .user-login { font-weight: 700; font-size: 1.05rem; }
+    .user-meta { color: var(--muted); font-size: 0.8rem; }
+    .user-inv {
+      display: none; padding: 0 16px 16px;
+      border-top: 1px solid var(--border);
+    }
+    .user-card.open .user-inv { display: block; }
+    .inv-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 10px; }
+    .inv-table th, .inv-table td {
+      text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border);
+    }
+    .inv-table th { color: var(--muted); font-weight: 500; }
+    .inv-table img { width: 40px; height: 30px; object-fit: contain; vertical-align: middle; }
+    .log-row {
+      display: grid; grid-template-columns: 140px 100px 120px 1fr 90px;
+      gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border);
+      font-size: 0.85rem; align-items: center;
+    }
+    .log-row:hover { background: var(--bg3); }
+    .log-head { color: var(--muted); font-size: 0.75rem; }
+    .badge {
+      display: inline-block; padding: 2px 8px; border-radius: 6px;
+      font-size: 0.75rem; background: var(--bg3);
+    }
+    .badge-register { color: #6cf; }
+    .badge-login { color: #9f9; }
+    .badge-drop { color: #fc6; }
+    .badge-admin { color: #c9f; }
+    .err { color: var(--danger); margin-top: 8px; }
+    @media (max-width: 700px) {
+      .log-row { grid-template-columns: 1fr 1fr; }
+      .log-head { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="admin-wrap">
+    <div id="loginBox" class="admin-login">
+      <h1>Админ-панель</h1>
+      <p>Пароль по умолчанию: <code>admin123</code> (на сервере: ADMIN_PASSWORD)</p>
+      <input type="password" id="adminPass" placeholder="Пароль администратора" />
+      <button class="btn btn-primary" id="adminLoginBtn" style="width:100%">Войти</button>
+      <div class="err" id="loginErr"></div>
+      <p style="margin-top:16px"><a href="/" style="color:var(--muted)">← На сайт</a></p>
+    </div>
+
+    <div id="panel" style="display:none">
+      <div class="admin-top">
+        <div>
+          <h1 style="font-size:1.4rem;margin:0">Админ-панель CaseDemo</h1>
+          <div class="user-meta">Пользователи, инвентари и логи</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-ghost" id="refreshBtn">Обновить</button>
+          <a class="btn btn-ghost" href="/">На сайт</a>
+          <button class="btn btn-ghost" id="logoutBtn">Выйти</button>
+        </div>
+      </div>
+
+      <div class="admin-stats" id="stats"></div>
+
+      <div class="admin-tabs">
+        <button class="admin-tab active" data-tab="users">Пользователи и инвентарь</button>
+        <button class="admin-tab" data-tab="logs">Логи</button>
+      </div>
+
+      <div id="tabUsers"></div>
+      <div id="tabLogs" style="display:none"></div>
+    </div>
+  </div>
+
+  <script>
+    var adminToken = sessionStorage.getItem('adminToken') || '';
+
+    function api(path, opts) {
+      opts = opts || {};
+      opts.headers = opts.headers || {};
+      opts.headers['Content-Type'] = 'application/json';
+      if (adminToken) opts.headers['X-Admin-Token'] = adminToken;
+      return fetch(path, opts).then(function (r) {
+        return r.json().then(function (j) {
+          if (!r.ok) throw new Error(j.error || 'error');
+          return j;
+        });
+      });
+    }
+
+    function fmt(n) {
+      return Number(n || 0).toLocaleString('ru-RU') + ' ₽';
+    }
+    function fmtTime(ts) {
+      if (!ts) return '—';
+      var d = new Date(ts);
+      return d.toLocaleString('ru-RU');
+    }
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, function (c) {
+        return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+      });
+    }
+
+    function showPanel() {
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('panel').style.display = 'block';
+      loadAll();
+    }
+
+    function login() {
+      var pass = document.getElementById('adminPass').value;
+      api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: pass }) })
+        .then(function (d) {
+          adminToken = d.token;
+          sessionStorage.setItem('adminToken', adminToken);
+          showPanel();
+        })
+        .catch(function (e) {
+          document.getElementById('loginErr').textContent = e.message || 'Ошибка';
+        });
+    }
+
+    document.getElementById('adminLoginBtn').onclick = login;
+    document.getElementById('adminPass').onkeydown = function (e) {
+      if (e.key === 'Enter') login();
+    };
+    document.getElementById('logoutBtn').onclick = function () {
+      adminToken = '';
+      sessionStorage.removeItem('adminToken');
+      location.reload();
+    };
+    document.getElementById('refreshBtn').onclick = loadAll;
+
+    document.querySelectorAll('.admin-tab').forEach(function (btn) {
+      btn.onclick = function () {
+        document.querySelectorAll('.admin-tab').forEach(function (b) { b.classList.remove('active'); });
+        btn.classList.add('active');
+        var t = btn.getAttribute('data-tab');
+        document.getElementById('tabUsers').style.display = t === 'users' ? 'block' : 'none';
+        document.getElementById('tabLogs').style.display = t === 'logs' ? 'block' : 'none';
+      };
+    });
+
+    function loadAll() {
+      Promise.all([
+        api('/api/admin/users'),
+        api('/api/admin/logs')
+      ]).then(function (arr) {
+        renderUsers(arr[0].users || []);
+        renderLogs(arr[1].logs || []);
+      }).catch(function (e) {
+        if (String(e.message).indexOf('admin') >= 0) {
+          adminToken = '';
+          sessionStorage.removeItem('adminToken');
+          location.reload();
+        } else {
+          alert(e.message);
+        }
+      });
+    }
+
+    function renderUsers(users) {
+      var totalInv = users.reduce(function (s, u) { return s + (u.inventoryCount || 0); }, 0);
+      var totalBal = users.reduce(function (s, u) { return s + (u.balance || 0); }, 0);
+      document.getElementById('stats').innerHTML =
+        '<div class="stat-card"><div class="n">' + users.length + '</div><div class="l">Пользователей</div></div>' +
+        '<div class="stat-card"><div class="n">' + totalInv + '</div><div class="l">Предметов в инвентарях</div></div>' +
+        '<div class="stat-card"><div class="n">' + fmt(totalBal) + '</div><div class="l">Сумма балансов</div></div>';
+
+      var box = document.getElementById('tabUsers');
+      if (!users.length) {
+        box.innerHTML = '<p style="color:var(--muted)">Пока нет зарегистрированных пользователей. Они появятся после регистрации на сайте.</p>';
+        return;
+      }
+      box.innerHTML = users.map(function (u, i) {
+        var invRows = (u.inventory || []).map(function (it) {
+          var img = it.image
+            ? '<img src="' + esc(it.image) + '" alt="" onerror="this.style.display=\'none\'" />'
+            : '';
+          return '<tr>' +
+            '<td>' + img + '</td>' +
+            '<td>' + esc(it.short || it.name) + '</td>' +
+            '<td>' + fmt(it.price) + '</td>' +
+            '<td>' + esc(it.rarity || '') + '</td>' +
+            '<td>' + esc(it.fromCase || '—') + '</td>' +
+            '<td>' + fmtTime(it.openedAt) + '</td>' +
+            '</tr>';
+        }).join('');
+        if (!invRows) invRows = '<tr><td colspan="6" style="color:var(--muted)">Инвентарь пуст</td></tr>';
+        return '<div class="user-card" data-i="' + i + '">' +
+          '<div class="user-card-head">' +
+            '<div><span class="user-login">' + esc(u.login) + '</span>' +
+            '<div class="user-meta">Баланс: ' + fmt(u.balance) + ' · Предметов: ' + (u.inventoryCount || 0) +
+            ' · Создан: ' + fmtTime(u.createdAt) + '</div></div>' +
+            '<span class="user-meta">▼ детали</span>' +
+          '</div>' +
+          '<div class="user-inv">' +
+            '<table class="inv-table"><thead><tr>' +
+            '<th></th><th>Предмет</th><th>Цена</th><th>Редкость</th><th>Откуда</th><th>Когда</th>' +
+            '</tr></thead><tbody>' + invRows + '</tbody></table>' +
+          '</div></div>';
+      }).join('');
+
+      box.querySelectorAll('.user-card-head').forEach(function (head) {
+        head.onclick = function () {
+          head.parentElement.classList.toggle('open');
+        };
+      });
+    }
+
+    function renderLogs(logs) {
+      var box = document.getElementById('tabLogs');
+      if (!logs.length) {
+        box.innerHTML = '<p style="color:var(--muted)">Логов пока нет.</p>';
+        return;
+      }
+      box.innerHTML =
+        '<div class="log-row log-head"><span>Время</span><span>Тип</span><span>Пользователь</span><span>Детали</span><span>Цена</span></div>' +
+        logs.map(function (l) {
+          return '<div class="log-row">' +
+            '<span>' + fmtTime(l.ts) + '</span>' +
+            '<span><span class="badge badge-' + esc(l.type) + '">' + esc(l.type) + '</span></span>' +
+            '<span>' + esc(l.user) + '</span>' +
+            '<span>' + esc(l.detail || '') + (l.caseName ? ' · ' + esc(l.caseName) : '') + '</span>' +
+            '<span>' + (l.price ? fmt(l.price) : '—') + '</span>' +
+            '</div>';
+        }).join('');
+    }
+
+    if (adminToken) {
+      api('/api/admin/users').then(showPanel).catch(function () {
+        adminToken = '';
+        sessionStorage.removeItem('adminToken');
+      });
+    }
+  </script>
+</body>
+</html>
