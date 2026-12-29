@@ -129,7 +129,7 @@
     const users = loadUsersLocal();
     if (authMode === 'register') {
       if (users[login]) { toast('Такой логин уже занят', 'error'); return false; }
-      users[login] = { login, pass, balance: 1000, inventory: [] };
+      users[login] = { login, pass, balance: 1000, inventory: [], avatar: '', displayName: login };
       saveUsersLocal(users);
       toast('Аккаунт создан! +1000 ₽ (локально)', 'success');
     } else {
@@ -142,6 +142,8 @@
       login: users[login].login,
       balance: users[login].balance,
       inventory: users[login].inventory || [],
+      avatar: users[login].avatar || '',
+      displayName: users[login].displayName || users[login].login,
     };
     localStorage.setItem(STORAGE_SESSION, login);
     updateAuthUI();
@@ -184,6 +186,8 @@
         login: users[login].login,
         balance: users[login].balance,
         inventory: users[login].inventory || [],
+        avatar: users[login].avatar || '',
+        displayName: users[login].displayName || users[login].login,
       };
     }
   }
@@ -191,8 +195,16 @@
   function updateAuthUI() {
     const area = document.getElementById('authArea');
     if (state.user) {
-      area.innerHTML = '<div class="user-menu"><span class="user-name">' + esc(state.user.login) + '</span><button class="btn btn-ghost btn-sm" id="logoutBtn">Выйти</button></div>';
+      var av = state.user.avatar
+        ? '<img class="user-avatar" id="headerAvatar" src="' + esc(state.user.avatar) + '" alt="" />'
+        : '<div class="user-avatar-fallback" id="headerAvatar">' + esc((state.user.displayName || state.user.login).charAt(0).toUpperCase()) + '</div>';
+      area.innerHTML = '<div class="user-menu">' + av +
+        '<span class="user-name" id="openProfileName">' + esc(state.user.displayName || state.user.login) + '</span>' +
+        '<button class="btn btn-ghost btn-sm" id="logoutBtn">Выйти</button></div>';
       document.getElementById('logoutBtn').onclick = logout;
+      var openProf = function () { openProfileModal(); };
+      document.getElementById('headerAvatar').onclick = openProf;
+      document.getElementById('openProfileName').onclick = openProf;
     } else {
       area.innerHTML = '<button class="btn btn-primary" id="loginBtn">Войти</button>';
       document.getElementById('loginBtn').onclick = function () { authMode = 'login'; showAuthModal(); };
@@ -226,6 +238,13 @@
     if (page === 'inventory') renderInventory();
     if (page === 'upgrade') { renderUpgradeLists(); resetUpgradeSlots(); }
     if (page === 'home') renderCases();
+    if (page === 'jackpot') {
+      startJackpotPoll();
+      renderJackpotInventory();
+      if (jpState.data) renderJackpot(jpState.data, null);
+    } else {
+      stopJackpotPoll();
+    }
   }
 
   function renderCases() {
@@ -631,18 +650,24 @@
 
   // ---------- Live feed ----------
   function pushLiveDrop(entry) {
+    entry.ts = entry.ts || Date.now();
     var track = document.getElementById('liveFeedTrack');
-    if (!track) return;
-    var empty = track.querySelector('.live-feed-empty');
-    if (empty) empty.remove();
-    var el = document.createElement('div');
-    el.className = 'live-drop rarity-' + (entry.rarity || 'blue');
-    el.innerHTML = '<span class="live-drop-user">' + esc(entry.user || 'player') + '</span>' +
-      '<span class="live-drop-name" title="' + esc(entry.name || '') + '">' + esc(entry.short || entry.name || '') + '</span>' +
-      '<span class="live-drop-price">' + formatPrice(entry.price || 0) + '</span>';
-    track.insertBefore(el, track.firstChild);
-    while (track.children.length > 25) track.removeChild(track.lastChild);
-
+    if (track) {
+      var empty = track.querySelector('.live-feed-empty');
+      if (empty) empty.remove();
+      var k = feedKey(entry);
+      if (!feedSeen[k]) {
+        feedSeen[k] = true;
+        var el = document.createElement('div');
+        el.className = 'live-drop rarity-' + (entry.rarity || 'blue');
+        el.setAttribute('data-k', k);
+        el.innerHTML = '<span class="live-drop-user">' + esc(entry.user || 'player') + '</span>' +
+          '<span class="live-drop-name" title="' + esc(entry.name || '') + '">' + esc(entry.short || entry.name || '') + '</span>' +
+          '<span class="live-drop-price">' + formatPrice(entry.price || 0) + '</span>';
+        track.insertBefore(el, track.firstChild);
+        while (track.children.length > 30) track.removeChild(track.lastChild);
+      }
+    }
     if (state.serverOnline) {
       api('/api/feed', {
         method: 'POST',
@@ -654,14 +679,55 @@
   function loadFeed() {
     if (!state.serverOnline) return;
     api('/api/feed').then(function (data) {
-      var track = document.getElementById('liveFeedTrack');
-      if (!track || !data.items) return;
-      track.innerHTML = '';
-      data.items.slice().reverse().forEach(function (entry) {
-        pushLiveDropLocal(entry);
-      });
+      if (!data || !data.items) return;
+      mergeFeedItems(data.items);
     }).catch(function () {});
   }
+
+  var feedSeen = Object.create(null);
+  function feedKey(entry) {
+    return [entry.user || '', entry.name || '', entry.ts || '', entry.price || ''].join('|');
+  }
+
+  function mergeFeedItems(items) {
+    var track = document.getElementById('liveFeedTrack');
+    if (!track) return;
+    // newest first from server
+    var sorted = items.slice().sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    var added = 0;
+    sorted.forEach(function (entry) {
+      var k = feedKey(entry);
+      if (feedSeen[k]) return;
+      feedSeen[k] = true;
+      var empty = track.querySelector('.live-feed-empty');
+      if (empty) empty.remove();
+      var el = document.createElement('div');
+      el.className = 'live-drop rarity-' + (entry.rarity || 'blue');
+      el.setAttribute('data-k', k);
+      el.innerHTML = '<span class="live-drop-user">' + esc(entry.user || 'player') + '</span>' +
+        '<span class="live-drop-name" title="' + esc(entry.name || '') + '">' + esc(entry.short || entry.name || '') + '</span>' +
+        '<span class="live-drop-price">' + formatPrice(entry.price || 0) + '</span>';
+      track.insertBefore(el, track.firstChild);
+      added++;
+    });
+    while (track.children.length > 30) {
+      var last = track.lastChild;
+      if (last && last.getAttribute) {
+        var lk = last.getAttribute('data-k');
+        if (lk) delete feedSeen[lk];
+      }
+      track.removeChild(last);
+    }
+  }
+
+  function startFeedPolling() {
+    loadFeed();
+    if (state._feedTimer) clearInterval(state._feedTimer);
+    state._feedTimer = setInterval(function () {
+      if (state.serverOnline) loadFeed();
+    }, 2500);
+  }
+
 
   function pushLiveDropLocal(entry) {
     var track = document.getElementById('liveFeedTrack');
@@ -892,6 +958,380 @@
   }
 
 
+
+  function openProfileModal() {
+    if (!state.user) { showAuthModal(); return; }
+    var modal = document.getElementById('profileModal');
+    if (!modal) return;
+    document.getElementById('profileLogin').textContent = '@' + state.user.login;
+    document.getElementById('profileDisplayName').value = state.user.displayName || state.user.login;
+    setProfilePreview(state.user.avatar || '');
+    renderAvatarGrid(state.user.avatar || '');
+    modal.classList.add('show');
+  }
+
+  function setProfilePreview(url) {
+    var img = document.getElementById('profileAvatarPreview');
+    var fb = document.getElementById('profileAvatarFallback');
+    if (url) {
+      img.src = url;
+      img.classList.add('show');
+      fb.classList.add('hide');
+      img.onerror = function () {
+        img.classList.remove('show');
+        fb.classList.remove('hide');
+        fb.textContent = (state.user && (state.user.displayName || state.user.login) || '?').charAt(0).toUpperCase();
+      };
+    } else {
+      img.classList.remove('show');
+      img.removeAttribute('src');
+      fb.classList.remove('hide');
+      fb.textContent = (state.user && (state.user.displayName || state.user.login) || '?').charAt(0).toUpperCase();
+    }
+  }
+
+  function renderAvatarGrid(selected) {
+    var grid = document.getElementById('avatarGrid');
+    if (!grid) return;
+    grid.innerHTML = AVATAR_PRESETS.map(function (url) {
+      var sel = selected === url ? ' selected' : '';
+      return '<button type="button" class="avatar-option' + sel + '" data-url="' + url.replace(/"/g, '') + '">' +
+        '<img src="' + url + '" alt="" loading="lazy" /></button>';
+    }).join('');
+    grid.querySelectorAll('.avatar-option').forEach(function (btn) {
+      btn.onclick = function () {
+        grid.querySelectorAll('.avatar-option').forEach(function (b) { b.classList.remove('selected'); });
+        btn.classList.add('selected');
+        setProfilePreview(btn.getAttribute('data-url'));
+        state._pendingAvatar = btn.getAttribute('data-url');
+      };
+    });
+  }
+
+  function saveProfile() {
+    if (!state.user) return;
+    var name = (document.getElementById('profileDisplayName').value || '').trim().slice(0, 32);
+    if (name) state.user.displayName = name;
+    if (state._pendingAvatar !== undefined) {
+      state.user.avatar = state._pendingAvatar || '';
+    }
+    // read current preview if set via file
+    var img = document.getElementById('profileAvatarPreview');
+    if (img.classList.contains('show') && img.src && img.src.indexOf('data:') === 0) {
+      state.user.avatar = img.src;
+    }
+    persistUser();
+    updateAuthUI();
+    updateBalanceUI();
+    document.getElementById('profileModal').classList.remove('show');
+    toast('Профиль сохранён', 'success');
+    state._pendingAvatar = undefined;
+  }
+
+  function onAvatarFile(file) {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      toast('Нужен файл PNG, JPG, WEBP или GIF', 'error');
+      return;
+    }
+    if (file.size > 200 * 1024) {
+      toast('Файл слишком большой (макс. 200 КБ)', 'error');
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () {
+      var dataUrl = reader.result;
+      // compress via canvas if still large
+      if (dataUrl.length > 350000) {
+        toast('Изображение слишком тяжёлое после загрузки', 'error');
+        return;
+      }
+      state._pendingAvatar = dataUrl;
+      setProfilePreview(dataUrl);
+      var grid = document.getElementById('avatarGrid');
+      if (grid) grid.querySelectorAll('.avatar-option').forEach(function (b) { b.classList.remove('selected'); });
+    };
+    reader.readAsDataURL(file);
+  }
+
+
+
+  // ---------- Jackpot ----------
+  var jpState = { selected: {}, data: null, pollTimer: null, lastSpinId: null };
+
+  function startJackpotPoll() {
+    stopJackpotPoll();
+    pollJackpot();
+    jpState.pollTimer = setInterval(pollJackpot, 1000);
+  }
+  function stopJackpotPoll() {
+    if (jpState.pollTimer) clearInterval(jpState.pollTimer);
+    jpState.pollTimer = null;
+  }
+
+  function pollJackpot() {
+    if (!state.serverOnline) {
+      var bar = document.getElementById('jpStatusText');
+      if (bar) bar.textContent = 'Нужен сервер (npm start) для джекпота';
+      return;
+    }
+    api('/api/jackpot').then(function (d) {
+      var prev = jpState.data && jpState.data.status;
+      jpState.data = d.jackpot;
+      renderJackpot(d.jackpot, prev);
+    }).catch(function () {});
+  }
+
+  function renderJackpot(jp, prevStatus) {
+    if (!jp) return;
+    document.getElementById('jpRoundId').textContent = '#' + jp.id;
+    document.getElementById('jpTotal').textContent = formatPrice(jp.totalValue || 0);
+
+    var statusEl = document.getElementById('jpStatusText');
+    var timerEl = document.getElementById('jpTimer');
+    var now = Date.now();
+    if (jp.status === 'waiting') {
+      statusEl.textContent = jp.players.length < 2
+        ? 'Ожидание игроков (мин. 2)…'
+        : 'Готово к старту';
+      timerEl.textContent = '';
+    } else if (jp.status === 'countdown') {
+      var left = Math.max(0, Math.ceil((jp.countdownEndsAt - now) / 1000));
+      statusEl.textContent = 'Ставки закрываются…';
+      timerEl.textContent = left + 'с';
+    } else if (jp.status === 'spinning') {
+      statusEl.textContent = 'Рулетка!';
+      timerEl.textContent = '🎰';
+    } else if (jp.status === 'result') {
+      statusEl.textContent = 'Победитель';
+      timerEl.textContent = '';
+    }
+
+    // players
+    var list = document.getElementById('jpPlayersList');
+    if (!jp.players.length) {
+      list.innerHTML = '<p class="jp-hint">Пока никто не поставил. Будьте первым!</p>';
+    } else {
+      list.innerHTML = jp.players.map(function (pl) {
+        var me = state.user && state.user.login === pl.login;
+        var av = pl.avatar
+          ? '<img src="' + esc(pl.avatar) + '" alt="" />'
+          : '<div class="jp-player-av">' + esc((pl.displayName || pl.login).charAt(0).toUpperCase()) + '</div>';
+        return '<div class="jp-player-card' + (me ? ' me' : '') + '">' + av +
+          '<div class="jp-player-info">' +
+          '<div class="jp-player-name">' + esc(pl.displayName || pl.login) + (me ? ' (вы)' : '') + '</div>' +
+          '<div class="jp-player-meta">' + formatPrice(pl.value) + ' · ' + pl.chance + '% · ' + pl.itemCount + ' предм.</div>' +
+          '<div class="jp-chance-bar"><div class="jp-chance-fill" style="width:' + pl.chance + '%"></div></div>' +
+          '</div></div>';
+      }).join('');
+    }
+
+    // winner text
+    var winEl = document.getElementById('jpWinner');
+    if (jp.status === 'result' && jp.winner) {
+      var w = jp.players.find(function (x) { return x.login === jp.winner; });
+      winEl.textContent = '🏆 Победитель: ' + (w ? (w.displayName || w.login) : jp.winner) +
+        ' · банк ' + formatPrice(jp.totalValue);
+      if (prevStatus === 'spinning' && state.user && state.token) {
+        api('/api/me').then(function (data) {
+          state.user = data.user;
+          persistUser();
+          updateAuthUI();
+          updateBalanceUI();
+          renderInventory();
+          renderJackpotInventory();
+        }).catch(function () {});
+      }
+    } else if (jp.status !== 'spinning') {
+      winEl.textContent = '';
+    }
+
+    // build static reel segments when not spinning, or start animation on transition
+    if (jp.status === 'spinning' && prevStatus !== 'spinning') {
+      startJackpotReelSpin(jp);
+    } else if (jp.status !== 'spinning' && prevStatus === 'spinning') {
+      // finished - leave reel where it is
+    } else if (jp.status === 'waiting' || jp.status === 'countdown') {
+      buildJackpotReelPreview(jp);
+    }
+
+    // inventory for betting
+    renderJackpotInventory();
+  }
+
+  function playerColor(login) {
+    var h = 0;
+    for (var i = 0; i < login.length; i++) h = (h * 31 + login.charCodeAt(i)) >>> 0;
+    var hue = h % 360;
+    return 'hsl(' + hue + ', 55%, 38%)';
+  }
+
+  function buildJackpotReelPreview(jp) {
+    var reel = document.getElementById('jpReel');
+    if (!reel || !jp.players.length) {
+      if (reel) reel.innerHTML = '';
+      return;
+    }
+    // strip proportional to chance, repeated a few times
+    var segs = buildReelSegments(jp, 3);
+    reel.style.transition = 'none';
+    reel.style.transform = 'translateX(0)';
+    reel.innerHTML = segs.map(segHtml).join('');
+  }
+
+  function buildReelSegments(jp, repeats) {
+    var segs = [];
+    var minW = 70;
+    for (var r = 0; r < repeats; r++) {
+      jp.players.forEach(function (pl) {
+        var w = Math.max(minW, Math.round((pl.chance / 100) * 600));
+        segs.push({
+          login: pl.login,
+          displayName: pl.displayName || pl.login,
+          avatar: pl.avatar,
+          width: w,
+          color: playerColor(pl.login),
+        });
+      });
+    }
+    return segs;
+  }
+
+  function segHtml(seg) {
+    var inner = seg.avatar
+      ? '<img src="' + esc(seg.avatar) + '" alt="" />'
+      : '<div class="jp-seg-letter">' + esc(seg.displayName.charAt(0).toUpperCase()) + '</div>';
+    return '<div class="jp-reel-seg" data-login="' + esc(seg.login) + '" style="width:' + seg.width + 'px;background:' + seg.color + '">' +
+      inner + '</div>';
+  }
+
+  function startJackpotReelSpin(jp) {
+    var reel = document.getElementById('jpReel');
+    if (!reel) return;
+    var segs = buildReelSegments(jp, 12);
+    reel.style.transition = 'none';
+    reel.style.transform = 'translateX(0)';
+    reel.innerHTML = segs.map(segHtml).join('');
+
+    // Find a target segment of the winner near the end of the strip
+    var targetIdx = -1;
+    for (var i = segs.length - 1; i >= segs.length / 2; i--) {
+      if (segs[i].login === jp.winner) { targetIdx = i; break; }
+    }
+    if (targetIdx < 0) {
+      for (var j = 0; j < segs.length; j++) {
+        if (segs[j].login === jp.winner) { targetIdx = j; break; }
+      }
+    }
+    if (targetIdx < 0) targetIdx = segs.length - 1;
+
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        var wrap = document.getElementById('jpReelWrap');
+        var center = wrap.offsetWidth / 2;
+        var offset = 0;
+        for (var k = 0; k < targetIdx; k++) offset += segs[k].width + 4;
+        offset += segs[targetIdx].width / 2;
+        var tx = offset - center;
+        // small jitter inside segment
+        tx += (Math.random() - 0.5) * Math.min(40, segs[targetIdx].width * 0.3);
+        reel.style.transition = 'transform 7.5s cubic-bezier(0.12, 0.7, 0.1, 1)';
+        reel.style.transform = 'translateX(-' + Math.round(tx) + 'px)';
+      });
+    });
+  }
+
+  function renderJackpotInventory() {
+    var grid = document.getElementById('jpInvGrid');
+    if (!grid) return;
+    if (!state.user) {
+      grid.innerHTML = '<p class="jp-hint">Войдите, чтобы ставить предметы</p>';
+      return;
+    }
+    var inv = state.user.inventory || [];
+    if (!inv.length) {
+      grid.innerHTML = '<p class="jp-hint">Инвентарь пуст — откройте кейсы</p>';
+      return;
+    }
+    // exclude items already selected is just visual
+    grid.innerHTML = inv.map(function (it) {
+      var sel = jpState.selected[it.id] ? ' selected' : '';
+      var img = (typeof skinImg === 'function') ? skinImg(it) : '';
+      return '<div class="jp-inv-item' + sel + '" data-id="' + esc(it.id) + '">' +
+        img +
+        '<div class="name">' + esc(it.short || it.name) + '</div>' +
+        '<div class="price">' + formatPrice(it.price) + '</div></div>';
+    }).join('');
+    grid.querySelectorAll('.jp-inv-item').forEach(function (el) {
+      el.onclick = function () {
+        var id = el.getAttribute('data-id');
+        if (jpState.selected[id]) delete jpState.selected[id];
+        else jpState.selected[id] = true;
+        renderJackpotInventory();
+        updateJpSelectedLabel();
+      };
+    });
+    updateJpSelectedLabel();
+  }
+
+  function updateJpSelectedLabel() {
+    var el = document.getElementById('jpSelected');
+    if (!el || !state.user) return;
+    var ids = Object.keys(jpState.selected);
+    var items = (state.user.inventory || []).filter(function (it) { return jpState.selected[it.id]; });
+    var sum = items.reduce(function (s, it) { return s + (it.price || 0); }, 0);
+    el.textContent = items.length
+      ? ('Выбрано: ' + items.length + ' · ' + formatPrice(sum))
+      : 'Ничего не выбрано';
+  }
+
+  function jackpotJoin() {
+    if (!state.user) { toast('Войдите', 'error'); showAuthModal(); return; }
+    if (!state.serverOnline) { toast('Нужен сервер', 'error'); return; }
+    var ids = Object.keys(jpState.selected);
+    if (!ids.length) { toast('Выберите предметы', 'error'); return; }
+    api('/api/jackpot/join', {
+      method: 'POST',
+      body: JSON.stringify({ itemIds: ids }),
+    }).then(function (d) {
+      state.user.inventory = d.inventory;
+      if (typeof d.balance === 'number') state.user.balance = d.balance;
+      jpState.selected = {};
+      persistUser();
+      updateBalanceUI();
+      renderInventory();
+      jpState.data = d.jackpot;
+      renderJackpot(d.jackpot, null);
+      toast('Ставка принята!', 'success');
+    }).catch(function (e) {
+      toast(e.message || 'Ошибка', 'error');
+      // refresh inventory from server
+      if (state.token) {
+        api('/api/me').then(function (data) {
+          state.user = data.user;
+          updateAuthUI();
+          updateBalanceUI();
+          renderJackpotInventory();
+        }).catch(function () {});
+      }
+    });
+  }
+
+  function jackpotLeave() {
+    if (!state.user || !state.serverOnline) return;
+    api('/api/jackpot/leave', { method: 'POST', body: '{}' }).then(function (d) {
+      state.user.inventory = d.inventory;
+      persistUser();
+      renderInventory();
+      jpState.data = d.jackpot;
+      renderJackpot(d.jackpot, null);
+      toast('Ставка возвращена', 'success');
+    }).catch(function (e) {
+      toast(e.message || 'Ошибка', 'error');
+    });
+  }
+
+
   async function init() {
     await checkServer();
     await tryRestoreSession();
@@ -921,7 +1361,27 @@
     if (btn5) btn5.onclick = function () { openCaseN(5, true); };
     document.getElementById('openFastBtn').onclick = function () { openCaseN(1, true); };
     drawUpgradeWheel(0, 0);
-    loadFeed();
+    startFeedPolling();
+    var jpJoin = document.getElementById('jpJoinBtn');
+    if (jpJoin) jpJoin.onclick = jackpotJoin;
+    var jpLeave = document.getElementById('jpLeaveBtn');
+    if (jpLeave) jpLeave.onclick = jackpotLeave;
+
+    var profileSave = document.getElementById('profileSaveBtn');
+    if (profileSave) profileSave.onclick = saveProfile;
+    var avatarFile = document.getElementById('avatarFileInput');
+    if (avatarFile) avatarFile.onchange = function () { onAvatarFile(avatarFile.files && avatarFile.files[0]); avatarFile.value = ''; };
+    var avatarReset = document.getElementById('avatarResetBtn');
+    if (avatarReset) avatarReset.onclick = function () {
+      state._pendingAvatar = '';
+      setProfilePreview('');
+      var grid = document.getElementById('avatarGrid');
+      if (grid) grid.querySelectorAll('.avatar-option').forEach(function (b) { b.classList.remove('selected'); });
+    };
+    document.querySelectorAll('[data-close="profileModal"]').forEach(function (el) {
+      el.onclick = function () { document.getElementById('profileModal').classList.remove('show'); };
+    });
+
     document.getElementById('addBalanceBtn').onclick = addDemoBalance;
     document.getElementById('closeAuth').onclick = hideAuthModal;
     document.getElementById('toggleAuthMode').onclick = function (e) {
@@ -937,6 +1397,10 @@
     };
     document.getElementById('authModal').addEventListener('click', function (e) {
       if (e.target.id === 'authModal') hideAuthModal();
+    });
+    var pm = document.getElementById('profileModal');
+    if (pm) pm.addEventListener('click', function (e) {
+      if (e.target.id === 'profileModal') pm.classList.remove('show');
     });
     document.getElementById('doUpgradeBtn').onclick = doUpgrade;
 

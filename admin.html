@@ -75,6 +75,20 @@
     .badge-drop { color: #fc6; }
     .badge-admin { color: #c9f; }
     .err { color: var(--danger); margin-top: 8px; }
+    .grant-row {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+    }
+    .grant-row input {
+      width: 140px; padding: 8px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg3); color: #fff;
+    }
+    .grant-row select {
+      padding: 8px 10px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg3); color: #fff;
+    }
+    .badge-balance { color: #8f8; }
+
     @media (max-width: 700px) {
       .log-row { grid-template-columns: 1fr 1fr; }
       .log-head { display: none; }
@@ -235,12 +249,22 @@
         if (!invRows) invRows = '<tr><td colspan="6" style="color:var(--muted)">Инвентарь пуст</td></tr>';
         return '<div class="user-card" data-i="' + i + '">' +
           '<div class="user-card-head">' +
-            '<div><span class="user-login">' + esc(u.login) + '</span>' +
+            '<div style="display:flex;align-items:center;gap:10px">' +(u.avatar ? '<img src="' + esc(u.avatar) + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover" onerror="this.style.display=\'none\'" />' : '') +'<div><span class="user-login">' + esc(u.displayName || u.login) + '</span>' +
             '<div class="user-meta">Баланс: ' + fmt(u.balance) + ' · Предметов: ' + (u.inventoryCount || 0) +
-            ' · Создан: ' + fmtTime(u.createdAt) + '</div></div>' +
+            ' · Создан: ' + fmtTime(u.createdAt) + ' · @' + esc(u.login) + '</div></div></div>' +
             '<span class="user-meta">▼ детали</span>' +
           '</div>' +
           '<div class="user-inv">' +
+            '<div class="grant-row">' +
+              '<strong>Выдать баланс:</strong>' +
+              '<select class="grant-mode">' +
+                '<option value="add">Добавить</option>' +
+                '<option value="set">Установить</option>' +
+              '</select>' +
+              '<input type="number" class="grant-amount" min="0" step="1" placeholder="Сумма ₽" />' +
+              '<button class="btn btn-primary grant-btn" data-login="' + esc(u.login) + '">Выдать</button>' +
+              '<span class="user-meta grant-msg"></span>' +
+            '</div>' +
             '<table class="inv-table"><thead><tr>' +
             '<th></th><th>Предмет</th><th>Цена</th><th>Редкость</th><th>Откуда</th><th>Когда</th>' +
             '</tr></thead><tbody>' + invRows + '</tbody></table>' +
@@ -250,6 +274,33 @@
       box.querySelectorAll('.user-card-head').forEach(function (head) {
         head.onclick = function () {
           head.parentElement.classList.toggle('open');
+        };
+      });
+      box.querySelectorAll('.grant-btn').forEach(function (btn) {
+        btn.onclick = function (e) {
+          e.stopPropagation();
+          var card = btn.closest('.user-card');
+          var login = btn.getAttribute('data-login');
+          var amount = Number(card.querySelector('.grant-amount').value);
+          var mode = card.querySelector('.grant-mode').value;
+          var msg = card.querySelector('.grant-msg');
+          if (!Number.isFinite(amount) || amount < 0) {
+            msg.textContent = 'Введите сумму';
+            msg.style.color = 'var(--danger)';
+            return;
+          }
+          btn.disabled = true;
+          api('/api/admin/balance', {
+            method: 'POST',
+            body: JSON.stringify({ login: login, amount: amount, mode: mode })
+          }).then(function (d) {
+            msg.style.color = 'var(--success, #6c6)';
+            msg.textContent = 'OK → баланс ' + fmt(d.balance);
+            loadAll();
+          }).catch(function (err) {
+            msg.style.color = 'var(--danger)';
+            msg.textContent = err.message || 'Ошибка';
+          }).finally(function () { btn.disabled = false; });
         };
       });
     }

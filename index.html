@@ -21,6 +21,7 @@
           <a href="#" class="nav-link active" data-page="home">Кейсы</a>
           <a href="#" class="nav-link" data-page="inventory">Инвентарь</a>
           <a href="#" class="nav-link" data-page="upgrade">Апгрейд</a>
+          <a href="#" class="nav-link" data-page="jackpot">Джекпот</a>
         </nav>
       </div>
       <div class="header-right">
@@ -113,6 +114,45 @@
       </section>
 
       <!-- UPGRADE -->
+      
+      <section id="page-jackpot" class="page">
+        <div class="page-header">
+          <h1>Джекпот</h1>
+          <p class="page-sub">Ставьте предметы из инвентаря. Шанс = доля цены. От 2 игроков — таймер 20 сек, затем рулетка аватарок.</p>
+        </div>
+
+        <div class="jp-status-bar" id="jpStatusBar">
+          <div class="jp-round">Раунд <span id="jpRoundId">#1</span></div>
+          <div class="jp-status" id="jpStatusText">Ожидание игроков…</div>
+          <div class="jp-timer" id="jpTimer"></div>
+          <div class="jp-total">Банк: <strong id="jpTotal">0 ₽</strong></div>
+        </div>
+
+        <div class="jp-reel-wrap" id="jpReelWrap">
+          <div class="jp-reel-pointer"></div>
+          <div class="jp-reel" id="jpReel"></div>
+        </div>
+        <div class="jp-winner" id="jpWinner"></div>
+
+        <div class="jp-layout">
+          <div class="jp-players-col">
+            <h3>Игроки в раунде</h3>
+            <div id="jpPlayersList" class="jp-players-list"></div>
+          </div>
+          <div class="jp-bet-col">
+            <h3>Ваша ставка</h3>
+            <p class="jp-hint" id="jpHint">Выберите предметы в инвентаре ниже и нажмите «Поставить»</p>
+            <div id="jpSelected" class="jp-selected"></div>
+            <div class="jp-bet-actions">
+              <button class="btn btn-primary" id="jpJoinBtn">Поставить выбранное</button>
+              <button class="btn btn-ghost" id="jpLeaveBtn">Забрать ставку</button>
+            </div>
+            <h3 style="margin-top:20px">Инвентарь</h3>
+            <div id="jpInvGrid" class="jp-inv-grid"></div>
+          </div>
+        </div>
+      </section>
+
       <section id="page-upgrade" class="page">
         <div class="page-header">
           <h1>Апгрейд</h1>
@@ -183,5 +223,35 @@
 
   <script src="data.js"></script>
   <script src="app.js"></script>
+
+    <div class="modal" id="profileModal">
+      <div class="modal-content profile-box">
+        <button class="modal-close" data-close="profileModal">&times;</button>
+        <h2>Профиль</h2>
+        <div class="profile-main">
+          <div class="profile-avatar-wrap">
+            <img id="profileAvatarPreview" class="profile-avatar-lg" src="" alt="" />
+            <div id="profileAvatarFallback" class="profile-avatar-fallback">?</div>
+          </div>
+          <div class="profile-info">
+            <div class="profile-login" id="profileLogin">—</div>
+            <label class="field-label">Отображаемое имя</label>
+            <input type="text" id="profileDisplayName" maxlength="32" placeholder="Имя" />
+          </div>
+        </div>
+        <h3 class="profile-section-title">Аватар</h3>
+        <p class="profile-hint">Выберите персонажа или загрузите свой файл (JPG/PNG, до 200 КБ)</p>
+        <div class="avatar-grid" id="avatarGrid"></div>
+        <div class="profile-upload-row">
+          <label class="btn btn-ghost">
+            Загрузить с устройства
+            <input type="file" id="avatarFileInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden />
+          </label>
+          <button type="button" class="btn btn-ghost" id="avatarResetBtn">Сбросить</button>
+        </div>
+        <button type="button" class="btn btn-primary btn-block" id="profileSaveBtn">Сохранить</button>
+      </div>
+    </div>
+
 </body>
 </html>

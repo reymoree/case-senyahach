@@ -74,6 +74,147 @@ const adminTokens = Object.create(null);
 
 const dropFeed = [];
 const MAX_FEED = 50;
+
+// ---------- Jackpot roulette ----------
+let jackpot = {
+  id: 1,
+  status: 'waiting', // waiting | countdown | spinning | result
+  players: [],
+  totalValue: 0,
+  countdownEndsAt: null,
+  spinEndsAt: null,
+  resultUntil: null,
+  winner: null,
+  winRoll: null,
+};
+
+function jackpotPublic() {
+  const total = jackpot.totalValue || 0;
+  return {
+    id: jackpot.id,
+    status: jackpot.status,
+    totalValue: total,
+    countdownEndsAt: jackpot.countdownEndsAt,
+    spinEndsAt: jackpot.spinEndsAt,
+    resultUntil: jackpot.resultUntil,
+    winner: jackpot.winner,
+    winRoll: jackpot.winRoll,
+    players: jackpot.players.map((p) => ({
+      login: p.login,
+      avatar: p.avatar || '',
+      displayName: p.displayName || p.login,
+      value: p.value,
+      chance: total > 0 ? Math.round((p.value / total) * 10000) / 100 : 0,
+      items: p.items,
+      itemCount: p.items.length,
+    })),
+  };
+}
+
+function jackpotFindPlayer(login) {
+  return jackpot.players.find((p) => p.login === login);
+}
+
+function jackpotStartCountdown() {
+  if (jackpot.status !== 'waiting') return;
+  if (jackpot.players.length < 2) return;
+  jackpot.status = 'countdown';
+  jackpot.countdownEndsAt = Date.now() + 20000;
+  console.log('[jackpot] countdown started, players:', jackpot.players.length);
+}
+
+function jackpotPickWinner() {
+  const total = jackpot.totalValue;
+  if (total <= 0 || !jackpot.players.length) return null;
+  const roll = Math.random() * total;
+  jackpot.winRoll = roll;
+  let acc = 0;
+  for (const p of jackpot.players) {
+    acc += p.value;
+    if (roll <= acc) return p.login;
+  }
+  return jackpot.players[jackpot.players.length - 1].login;
+}
+
+function jackpotBeginSpin() {
+  if (jackpot.status !== 'countdown') return;
+  if (jackpot.players.length < 2) {
+    jackpot.status = 'waiting';
+    jackpot.countdownEndsAt = null;
+    return;
+  }
+  const winLogin = jackpotPickWinner();
+  jackpot.winner = winLogin;
+  jackpot.status = 'spinning';
+  jackpot.spinEndsAt = Date.now() + 8000;
+  jackpot.countdownEndsAt = null;
+  console.log('[jackpot] spinning, winner will be', winLogin);
+}
+
+function jackpotFinish() {
+  if (jackpot.status !== 'spinning') return;
+  const winLogin = jackpot.winner;
+  const allItems = [];
+  jackpot.players.forEach((p) => {
+    p.items.forEach((it) => allItems.push({ ...it }));
+  });
+
+  const users = loadUsers();
+  if (winLogin && users[winLogin]) {
+    if (!Array.isArray(users[winLogin].inventory)) users[winLogin].inventory = [];
+    allItems.forEach((it) => {
+      users[winLogin].inventory.push({
+        ...it,
+        id: 'inv_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        fromCase: 'Джекпот #' + jackpot.id,
+        openedAt: Date.now(),
+      });
+    });
+    users[winLogin].updatedAt = Date.now();
+    saveUsers(users);
+    addLog({
+      type: 'jackpot',
+      user: winLogin,
+      detail: 'Выигрыш джекпота #' + jackpot.id + ' · предметов: ' + allItems.length,
+      price: jackpot.totalValue,
+    });
+  }
+
+  jackpot.status = 'result';
+  jackpot.resultUntil = Date.now() + 6000;
+  jackpot.spinEndsAt = null;
+  console.log('[jackpot] result', winLogin, 'items', allItems.length);
+}
+
+function jackpotReset() {
+  jackpot = {
+    id: jackpot.id + 1,
+    status: 'waiting',
+    players: [],
+    totalValue: 0,
+    countdownEndsAt: null,
+    spinEndsAt: null,
+    resultUntil: null,
+    winner: null,
+    winRoll: null,
+  };
+  console.log('[jackpot] new round', jackpot.id);
+}
+
+function jackpotTick() {
+  const now = Date.now();
+  if (jackpot.status === 'countdown' && jackpot.countdownEndsAt && now >= jackpot.countdownEndsAt) {
+    jackpotBeginSpin();
+  } else if (jackpot.status === 'spinning' && jackpot.spinEndsAt && now >= jackpot.spinEndsAt) {
+    jackpotFinish();
+  } else if (jackpot.status === 'result' && jackpot.resultUntil && now >= jackpot.resultUntil) {
+    jackpotReset();
+  }
+}
+
+setInterval(jackpotTick, 400);
+
+
 function pushDrop(entry) {
   dropFeed.unshift(entry);
   if (dropFeed.length > MAX_FEED) dropFeed.length = MAX_FEED;
@@ -213,7 +354,7 @@ const server = http.createServer(async (req, res) => {
       console.log('[register]', name);
       return json(res, 200, {
         token,
-        user: { login: name, balance: 1000, inventory: [] },
+        user: { login: name, balance: 1000, inventory: [], avatar: '', displayName: name },
       });
     }
 
@@ -236,6 +377,8 @@ const server = http.createServer(async (req, res) => {
           login: u.login,
           balance: u.balance,
           inventory: u.inventory || [],
+          avatar: u.avatar || '',
+          displayName: u.displayName || u.login,
         },
       });
     }
@@ -250,6 +393,8 @@ const server = http.createServer(async (req, res) => {
           login: u.login,
           balance: u.balance,
           inventory: u.inventory || [],
+          avatar: u.avatar || '',
+          displayName: u.displayName || u.login,
         },
       });
     }
@@ -266,12 +411,125 @@ const server = http.createServer(async (req, res) => {
       if (Array.isArray(body.inventory) && body.inventory.length < 5000) {
         users[login].inventory = body.inventory;
       }
+      if (typeof body.avatar === 'string' && body.avatar.length < 400000) {
+        // data URL or https URL
+        const a = body.avatar.trim();
+        if (a.startsWith('data:image/') || a.startsWith('https://') || a.startsWith('http://') || a === '') {
+          users[login].avatar = a;
+        }
+      }
+      if (typeof body.displayName === 'string' && body.displayName.length <= 32) {
+        users[login].displayName = body.displayName.trim().slice(0, 32);
+      }
       users[login].updatedAt = Date.now();
       saveUsers(users);
-      return json(res, 200, { ok: true });
+      return json(res, 200, { ok: true, avatar: users[login].avatar || '', displayName: users[login].displayName || '' });
     }
 
     // ---------- Admin ----------
+    
+    if (pathname === '/api/jackpot' && req.method === 'GET') {
+      jackpotTick();
+      return json(res, 200, { jackpot: jackpotPublic() });
+    }
+
+    if (pathname === '/api/jackpot/join' && req.method === 'POST') {
+      jackpotTick();
+      const login = getLoginFromAuth(req);
+      if (!login) return json(res, 401, { error: 'Войдите в аккаунт' });
+      if (jackpot.status === 'spinning' || jackpot.status === 'result') {
+        return json(res, 400, { error: 'Раунд уже идёт, подождите следующий' });
+      }
+      const body = await parseBody(req);
+      const itemIds = Array.isArray(body.itemIds) ? body.itemIds : [];
+      if (!itemIds.length) return json(res, 400, { error: 'Выберите предметы из инвентаря' });
+      if (itemIds.length > 20) return json(res, 400, { error: 'Максимум 20 предметов за раз' });
+
+      const users = loadUsers();
+      const u = users[login];
+      if (!u) return json(res, 401, { error: 'user not found' });
+      const inv = Array.isArray(u.inventory) ? u.inventory : [];
+
+      // If already in game, can only add during waiting/countdown
+      let player = jackpotFindPlayer(login);
+      const selected = [];
+      const used = new Set();
+      for (const id of itemIds) {
+        if (used.has(id)) continue;
+        used.add(id);
+        const it = inv.find((x) => x.id === id);
+        if (!it) return json(res, 400, { error: 'Предмет не найден в инвентаре: ' + id });
+        selected.push({ ...it });
+      }
+      if (!selected.length) return json(res, 400, { error: 'Нет валидных предметов' });
+
+      // Remove from inventory
+      const removeSet = new Set(selected.map((x) => x.id));
+      u.inventory = inv.filter((x) => !removeSet.has(x.id));
+      u.updatedAt = Date.now();
+      saveUsers(users);
+
+      const addValue = selected.reduce((s, it) => s + (Number(it.price) || 0), 0);
+      if (player) {
+        player.items = player.items.concat(selected);
+        player.value += addValue;
+        player.avatar = u.avatar || player.avatar;
+        player.displayName = u.displayName || login;
+      } else {
+        jackpot.players.push({
+          login,
+          avatar: u.avatar || '',
+          displayName: u.displayName || login,
+          items: selected,
+          value: addValue,
+        });
+      }
+      jackpot.totalValue = jackpot.players.reduce((s, p) => s + p.value, 0);
+
+      addLog({
+        type: 'jackpot',
+        user: login,
+        detail: 'Ставка в джекпот #' + jackpot.id + ' · ' + selected.length + ' шт.',
+        price: addValue,
+      });
+
+      if (jackpot.status === 'waiting' && jackpot.players.length >= 2) {
+        jackpotStartCountdown();
+      }
+
+      return json(res, 200, {
+        jackpot: jackpotPublic(),
+        inventory: u.inventory,
+        balance: u.balance,
+      });
+    }
+
+    if (pathname === '/api/jackpot/leave' && req.method === 'POST') {
+      jackpotTick();
+      const login = getLoginFromAuth(req);
+      if (!login) return json(res, 401, { error: 'Войдите в аккаунт' });
+      if (jackpot.status !== 'waiting') {
+        return json(res, 400, { error: 'Выйти можно только до старта таймера' });
+      }
+      const idx = jackpot.players.findIndex((p) => p.login === login);
+      if (idx < 0) return json(res, 400, { error: 'Вы не в игре' });
+      const player = jackpot.players[idx];
+      const users = loadUsers();
+      if (users[login]) {
+        if (!Array.isArray(users[login].inventory)) users[login].inventory = [];
+        player.items.forEach((it) => users[login].inventory.push(it));
+        users[login].updatedAt = Date.now();
+        saveUsers(users);
+      }
+      jackpot.players.splice(idx, 1);
+      jackpot.totalValue = jackpot.players.reduce((s, p) => s + p.value, 0);
+      return json(res, 200, {
+        jackpot: jackpotPublic(),
+        inventory: users[login] ? users[login].inventory : [],
+      });
+    }
+
+
     if (pathname === '/api/admin/login' && req.method === 'POST') {
       const body = await parseBody(req);
       if (String(body.password || '') !== ADMIN_PASSWORD) {
@@ -304,6 +562,43 @@ const server = http.createServer(async (req, res) => {
       }));
       list.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
       return json(res, 200, { users: list });
+    }
+
+    
+    if (pathname === '/api/admin/balance' && req.method === 'POST') {
+      if (!isAdmin(req)) return json(res, 401, { error: 'admin required' });
+      const body = await parseBody(req);
+      const login = String(body.login || '').trim();
+      const amount = Number(body.amount);
+      const mode = String(body.mode || 'add'); // add | set
+      if (!login) return json(res, 400, { error: 'Укажите логин' });
+      if (!Number.isFinite(amount) || amount < 0 || amount > 1e12) {
+        return json(res, 400, { error: 'Некорректная сумма' });
+      }
+      const users = loadUsers();
+      if (!users[login]) return json(res, 404, { error: 'Пользователь не найден' });
+      const prev = users[login].balance || 0;
+      if (mode === 'set') {
+        users[login].balance = Math.round(amount);
+      } else {
+        users[login].balance = Math.round(prev + amount);
+      }
+      users[login].updatedAt = Date.now();
+      saveUsers(users);
+      addLog({
+        type: 'balance',
+        user: login,
+        detail: mode === 'set'
+          ? ('Баланс установлен: ' + users[login].balance)
+          : ('+' + Math.round(amount) + ' (было ' + prev + ')'),
+        price: users[login].balance,
+      });
+      return json(res, 200, {
+        ok: true,
+        login,
+        balance: users[login].balance,
+        previous: prev,
+      });
     }
 
     if (pathname === '/api/admin/logs' && req.method === 'GET') {
